@@ -153,6 +153,35 @@ class AntintwrkNativeAuthClientTest {
     }
 
     @Test
+    fun `restoring device confirmation reads pending mode and email only starts explicitly`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"stage":"DEVICE","csrf":"$csrf","deviceConfirmation":{"approvedDevice":true,"email":true,"emailPending":false,"requestCode":"12AB34CD"}}"""
+            )
+        )
+        val restored = client.session()
+        assertThat(restored.deviceConfirmation).isEqualTo(AntintwrkDeviceConfirmation(true, true, false, "12AB34CD"))
+        assertThat(server.takeRequest().body.readUtf8()).isEqualTo("action=session")
+
+        server.enqueue(MockResponse().setBody("""{"stage":"DEVICE","emailPending":true}"""))
+        client.startDevice(csrf, AntintwrkDeviceMethod.EMAIL)
+        assertThat(server.takeRequest().body.readUtf8()).isEqualTo("action=device-start&csrf=$csrf&method=email")
+        server.enqueue(
+            MockResponse().setBody(
+                """{"stage":"DEVICE","csrf":"$csrf","deviceConfirmation":{"approvedDevice":true,"email":true,"emailPending":true}}"""
+            )
+        )
+        assertThat(client.session().deviceConfirmation).isEqualTo(AntintwrkDeviceConfirmation(true, true, true, null))
+        assertThat(server.takeRequest().body.readUtf8()).isEqualTo("action=session")
+
+        server.enqueue(MockResponse().setBody("""["OK"]"""))
+        server.enqueue(session("TOTP"))
+        assertThat(client.confirm(AntintwrkAuthStage.TOTP, "123456", csrf).stage).isEqualTo(AntintwrkAuthStage.TOTP)
+        assertThat(server.takeRequest().body.readUtf8()).contains("action=totp")
+        assertThat(server.takeRequest().body.readUtf8()).isEqualTo("action=session")
+    }
+
+    @Test
     fun `local engine login redirects require cookie backed admission and are never followed`() = runTest {
         for (stage in listOf("DEVICE", "TOTP", "AUTHENTICATED", "LOGIN")) {
             server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/"))

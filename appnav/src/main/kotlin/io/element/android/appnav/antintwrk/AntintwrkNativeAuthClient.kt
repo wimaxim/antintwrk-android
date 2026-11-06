@@ -23,12 +23,21 @@ internal class AntintwrkRegistrationRequired(val ticket: String, val email: Stri
 internal class AntintwrkRequestError(val code: String, val httpStatus: Int? = null) : Exception()
 internal class AntintwrkAccountError(val messageForUser: String) : Exception()
 internal data class AntintwrkProviderChallenge(val csrf: String, val options: JSONObject)
+internal enum class AntintwrkDeviceMethod(val wireValue: String) { APPROVED_DEVICE("device"), EMAIL("email") }
+internal data class AntintwrkDeviceConfirmation(
+    val approvedDevice: Boolean,
+    val email: Boolean,
+    val emailPending: Boolean,
+    val requestCode: String?,
+)
+
 internal data class AntintwrkAuthSession(
     val stage: AntintwrkAuthStage,
     val csrf: String,
     val profileIdentity: String? = null,
     val matrixUserId: String? = null,
     val domainBinding: String? = null,
+    val deviceConfirmation: AntintwrkDeviceConfirmation? = null,
 )
 
 /** No logging interceptor, password persistence, browser redirects or bearer tokens. */
@@ -150,12 +159,28 @@ internal class AntintwrkNativeAuthClient(
         val json = JSONObject(post("session", cookieSnapshot = cookieSnapshot))
         val csrf = json.getString("csrf")
         require(csrf.matches(Regex("[a-f0-9]{64}")))
+        val stage = AntintwrkAuthStage.valueOf(json.getString("stage"))
+        val confirmation = if (stage == AntintwrkAuthStage.DEVICE && json.has("deviceConfirmation")) {
+            val methods = json.getJSONObject("deviceConfirmation")
+            val email = methods.getBoolean("email")
+            val emailPending = if (methods.has("emailPending")) methods.getBoolean("emailPending") else false
+            val requestCode = if (methods.has("requestCode")) {
+                methods.getString("requestCode").also { require(it.matches(Regex("[A-F0-9]{8}"))) }
+            } else {
+                null
+            }
+            require(!emailPending || email && requestCode == null)
+            AntintwrkDeviceConfirmation(methods.getBoolean("approvedDevice"), email, emailPending, requestCode)
+        } else {
+            null
+        }
         return AntintwrkAuthSession(
-            AntintwrkAuthStage.valueOf(json.getString("stage")),
+            stage,
             csrf,
             json.optString("profileIdentity").takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,100}")) },
             json.optString("matrixUserId").takeIf { io.element.android.libraries.matrix.api.user.AntintwrkMatrixIdentity.socialId(it) != null },
             json.optString("domainBinding").takeIf { it.matches(Regex("[a-f0-9]{64}")) },
+            confirmation,
         )
     }
 
@@ -262,8 +287,9 @@ internal class AntintwrkNativeAuthClient(
         }
     }
 
-    suspend fun startDevice(csrf: String) {
-        post("device-start", mapOf("csrf" to csrf))
+    suspend fun startDevice(csrf: String, method: AntintwrkDeviceMethod? = null) {
+        val fields = mapOf("csrf" to csrf)
+        post("device-start", if (method == null) fields else fields + ("method" to method.wireValue))
     }
 
     suspend fun push(action: String, csrf: String, fields: Map<String, String> = emptyMap(), cookieSnapshot: String? = null): JSONObject {

@@ -59,6 +59,11 @@
     <string name="screen_ant_web_error">No se pudo cargar el inicio. Comprueba la conexión e inténtalo de nuevo.</string>
     <string name="screen_ant_web_retry">Reintentar</string>
     <string name="screen_ant_auth_device">Introduce el código enviado por correo</string>
+    <string name="screen_ant_auth_confirm_device">Confirma este inicio de sesión</string>
+    <string name="screen_ant_auth_use_device">Usar otro dispositivo</string>
+    <string name="screen_ant_auth_use_email">Enviar un código por correo</string>
+    <string name="screen_ant_auth_check_device">Comprobar la aprobación</string>
+    <string name="screen_ant_auth_device_instructions">Abre las solicitudes de inicio de sesión en un dispositivo donde ya hayas iniciado sesión. Comprueba que los códigos coincidan antes de aprobar.</string>
     <string name="screen_ant_auth_totp">Introduce el código de tu autenticador</string>
     <string name="screen_ant_auth_setup">Configura la autenticación de dos factores en el sitio web y vuelve a la aplicación</string>
     <string name="screen_ant_auth_code">Código</string>

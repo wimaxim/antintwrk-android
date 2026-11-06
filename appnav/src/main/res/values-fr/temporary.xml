@@ -59,6 +59,11 @@
     <string name="screen_ant_web_error">Impossible de charger le fil. Vérifiez votre connexion et réessayez.</string>
     <string name="screen_ant_web_retry">Réessayer</string>
     <string name="screen_ant_auth_device">Saisissez le code envoyé par e-mail</string>
+    <string name="screen_ant_auth_confirm_device">Confirmer cette connexion</string>
+    <string name="screen_ant_auth_use_device">Utiliser un autre appareil</string>
+    <string name="screen_ant_auth_use_email">Envoyer un code par e-mail</string>
+    <string name="screen_ant_auth_check_device">Vérifier la confirmation</string>
+    <string name="screen_ant_auth_device_instructions">Ouvrez les demandes de connexion sur un appareil où vous êtes déjà connecté. Vérifiez que les codes correspondent avant de confirmer.</string>
     <string name="screen_ant_auth_totp">Saisissez le code de votre application d’authentification</string>
     <string name="screen_ant_auth_setup">Configurez l’authentification à deux facteurs sur le site, puis revenez dans l’application</string>
     <string name="screen_ant_auth_code">Code</string>

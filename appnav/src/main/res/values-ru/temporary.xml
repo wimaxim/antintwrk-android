@@ -59,6 +59,11 @@
     <string name="screen_ant_web_error">Не удалось загрузить ленту. Проверьте соединение и повторите попытку.</string>
     <string name="screen_ant_web_retry">Повторить</string>
     <string name="screen_ant_auth_device">Введите код из письма</string>
+    <string name="screen_ant_auth_confirm_device">Подтвердите вход</string>
+    <string name="screen_ant_auth_use_device">Использовать другое устройство</string>
+    <string name="screen_ant_auth_use_email">Отправить код на email</string>
+    <string name="screen_ant_auth_check_device">Проверить подтверждение</string>
+    <string name="screen_ant_auth_device_instructions">Откройте запросы на вход на устройстве, где вы уже вошли в аккаунт. Перед подтверждением убедитесь, что коды совпадают.</string>
     <string name="screen_ant_auth_totp">Введите код из приложения-аутентификатора</string>
     <string name="screen_ant_auth_setup">Настройте двухфакторную авторизацию на сайте, затем вернитесь в приложение</string>
     <string name="screen_ant_auth_code">Код</string>

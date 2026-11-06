@@ -401,6 +401,12 @@ internal fun AntintwrkNativeAppView(
                     checkCurrent()
                 }
                 session = candidate
+                if (candidate.stage in setOf(AntintwrkAuthStage.DEVICE, AntintwrkAuthStage.TOTP, AntintwrkAuthStage.SETUP_REQUIRED) &&
+                    accountPreferences.getBoolean("logged-out", false)
+                ) {
+                    // Let the next launch resume the bound sign-in without granting an account.
+                    accountPreferences.edit().putBoolean("logged-out", false).apply()
+                }
                 webController.ownProfileIdentity = candidate.profileIdentity
                 if (candidate.stage != AntintwrkAuthStage.AUTHENTICATED) {
                     pushStore.clear()
@@ -408,7 +414,9 @@ internal fun AntintwrkNativeAppView(
                     webController.destroy()
                     webController.resetRouting()
                 }
-                if (candidate.stage == AntintwrkAuthStage.DEVICE) client.startDevice(candidate.csrf)
+                if (candidate.stage == AntintwrkAuthStage.DEVICE && candidate.deviceConfirmation == null) {
+                    client.startDevice(candidate.csrf)
+                }
             } catch (required: AntintwrkRegistrationRequired) {
                 checkCurrent()
                 googleRegistration = required.ticket
@@ -975,27 +983,36 @@ internal fun AntintwrkNativeAppView(
                 onSignOut = ::signOut
             )
         } else if (session?.stage in setOf(AntintwrkAuthStage.DEVICE, AntintwrkAuthStage.TOTP, AntintwrkAuthStage.SETUP_REQUIRED)) {
+            val current = checkNotNull(session)
             AntintwrkAuthChallengeView(
-                session!!.stage,
+                current.stage,
                 code,
                 busy,
                 failed,
-                onCode = { code = it.filter(Char::isDigit).take(6) },
+                onCode = { code = it.filter { digit -> digit in '0'..'9' }.take(6) },
                 onConfirm = {
-                    val current = session!!
                     val submitted = code
                     scope.launch { runRequest { client.confirm(current.stage, submitted, current.csrf) } }
                 },
                 onBack = {
-                    val current = session!!
                     scope.launch {
                         runRequest {
-                        client.logout(current.csrf)
-                        client.session()
-                    }
+                            client.logout(current.csrf)
+                            client.session()
+                        }
                     }
                 },
-                modifier = modifier
+                modifier = modifier,
+                deviceConfirmation = current.deviceConfirmation,
+                onDeviceMethod = { method ->
+                    scope.launch {
+                        runRequest {
+                            client.startDevice(current.csrf, method)
+                            client.session()
+                        }
+                    }
+                },
+                onCheckApproval = { scope.launch { runRequest { client.session() } } },
             )
         } else {
             AntintwrkWelcomeView(state.copy(nativeLogin = true, busy = busy, networkError = failed, serverMessage = serverMessage, eventSink = { event ->

@@ -59,6 +59,11 @@
     <string name="screen_ant_web_error">Не вдалося завантажити стрічку. Перевірте з’єднання та спробуйте ще раз.</string>
     <string name="screen_ant_web_retry">Повторити</string>
     <string name="screen_ant_auth_device">Введіть код із листа</string>
+    <string name="screen_ant_auth_confirm_device">Підтвердьте вхід</string>
+    <string name="screen_ant_auth_use_device">Використати інший пристрій</string>
+    <string name="screen_ant_auth_use_email">Надіслати код електронною поштою</string>
+    <string name="screen_ant_auth_check_device">Перевірити підтвердження</string>
+    <string name="screen_ant_auth_device_instructions">Відкрийте запити на вхід на пристрої, де ви вже ввійшли в обліковий запис. Перед підтвердженням перевірте, чи збігаються коди.</string>
     <string name="screen_ant_auth_totp">Введіть код із застосунку-автентифікатора</string>
     <string name="screen_ant_auth_setup">Налаштуйте двофакторну авторизацію на сайті, потім поверніться до застосунку</string>
     <string name="screen_ant_auth_code">Код</string>

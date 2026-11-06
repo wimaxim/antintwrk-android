@@ -59,6 +59,11 @@
     <string name="screen_ant_web_error">Der Feed konnte nicht geladen werden. Prüfe die Verbindung und versuche es erneut.</string>
     <string name="screen_ant_web_retry">Erneut versuchen</string>
     <string name="screen_ant_auth_device">Gib den Code aus der E-Mail ein</string>
+    <string name="screen_ant_auth_confirm_device">Diese Anmeldung bestätigen</string>
+    <string name="screen_ant_auth_use_device">Anderes Gerät verwenden</string>
+    <string name="screen_ant_auth_use_email">Code per E-Mail senden</string>
+    <string name="screen_ant_auth_check_device">Bestätigung prüfen</string>
+    <string name="screen_ant_auth_device_instructions">Öffne die Anmeldeanfragen auf einem Gerät, auf dem du bereits angemeldet bist. Prüfe vor der Bestätigung, ob die Codes übereinstimmen.</string>
     <string name="screen_ant_auth_totp">Gib den Code deiner Authenticator-App ein</string>
     <string name="screen_ant_auth_setup">Richte die Zwei-Faktor-Authentifizierung auf der Website ein und kehre zur App zurück</string>
     <string name="screen_ant_auth_code">Code</string>

@@ -59,6 +59,11 @@
     <string name="screen_ant_web_error">Could not load the feed. Check your connection and try again.</string>
     <string name="screen_ant_web_retry">Retry</string>
     <string name="screen_ant_auth_device">Enter the code sent to your email</string>
+    <string name="screen_ant_auth_confirm_device">Confirm this sign-in</string>
+    <string name="screen_ant_auth_use_device">Use another device</string>
+    <string name="screen_ant_auth_use_email">Send a code by email</string>
+    <string name="screen_ant_auth_check_device">Check approval</string>
+    <string name="screen_ant_auth_device_instructions">Open sign-in requests on a device where you’re already signed in. Check that the codes match before approving.</string>
     <string name="screen_ant_auth_totp">Enter your authenticator code</string>
     <string name="screen_ant_auth_setup">Set up two-factor authentication on the website, then return to the app</string>
     <string name="screen_ant_auth_code">Code</string>

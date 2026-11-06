@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import io.element.android.appnav.R
 import io.element.android.compound.theme.ElementTheme
@@ -40,7 +41,14 @@ internal fun AntintwrkAuthChallengeView(
     onConfirm: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    deviceConfirmation: AntintwrkDeviceConfirmation? = null,
+    onDeviceMethod: (AntintwrkDeviceMethod) -> Unit = {},
+    onCheckApproval: () -> Unit = {},
 ) = AntintwrkBrandTheme {
+    val methods = deviceConfirmation.takeIf { stage == AntintwrkAuthStage.DEVICE }
+    val comparisonCode = methods?.takeIf { it.approvedDevice && !it.emailPending }?.requestCode
+    val needsInput = stage == AntintwrkAuthStage.TOTP || stage == AntintwrkAuthStage.DEVICE && (methods == null || methods.emailPending)
+    val requiredDigits = if (stage == AntintwrkAuthStage.DEVICE && methods == null) 4 else 6
     BackHandler { if (!busy) onBack() }
     AntintwrkAuthBackdrop(modifier) {
         Column(
@@ -52,12 +60,22 @@ internal fun AntintwrkAuthChallengeView(
             AntintwrkWordmark(Modifier.align(Alignment.CenterHorizontally))
             Text(stringResource(
                 when (stage) {
-                AntintwrkAuthStage.DEVICE -> R.string.screen_ant_auth_device
-                AntintwrkAuthStage.TOTP -> R.string.screen_ant_auth_totp
-                else -> R.string.screen_ant_auth_setup
-            }
+                    AntintwrkAuthStage.DEVICE -> if (needsInput) R.string.screen_ant_auth_device else R.string.screen_ant_auth_confirm_device
+                    AntintwrkAuthStage.TOTP -> R.string.screen_ant_auth_totp
+                    else -> R.string.screen_ant_auth_setup
+                }
             ), modifier = Modifier.fillMaxWidth(), style = ElementTheme.typography.fontHeadingMdBold, textAlign = TextAlign.Center)
-            if (stage != AntintwrkAuthStage.SETUP_REQUIRED) {
+            if (comparisonCode != null) {
+                Text(stringResource(R.string.screen_ant_auth_device_instructions), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                Text(
+                    comparisonCode,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = ElementTheme.typography.fontHeadingMdBold.copy(textDirection = TextDirection.Ltr),
+                    textAlign = TextAlign.Center,
+                )
+                AntintwrkPrimaryButton(stringResource(R.string.screen_ant_auth_check_device), onCheckApproval, enabled = !busy)
+            }
+            if (needsInput) {
                 AntintwrkTextField(
                     code,
                     onCode,
@@ -66,7 +84,19 @@ internal fun AntintwrkAuthChallengeView(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
                 )
-                AntintwrkPrimaryButton(stringResource(R.string.screen_antintwrk_continue), { if (!busy) onConfirm() }, enabled = !busy)
+                AntintwrkPrimaryButton(stringResource(R.string.screen_antintwrk_continue), onConfirm, enabled = !busy && code.length == requiredDigits)
+            }
+            if (methods != null) {
+                if (methods.approvedDevice && comparisonCode == null) {
+                    TextButton(stringResource(R.string.screen_ant_auth_use_device), {
+                        if (!busy) onDeviceMethod(AntintwrkDeviceMethod.APPROVED_DEVICE)
+                    })
+                }
+                if (methods.email && !methods.emailPending) {
+                    TextButton(stringResource(R.string.screen_ant_auth_use_email), {
+                        if (!busy) onDeviceMethod(AntintwrkDeviceMethod.EMAIL)
+                    })
+                }
             }
             if (busy) CircularProgressIndicator()
             if (failed) Text(stringResource(R.string.screen_ant_auth_error), color = ElementTheme.colors.textCriticalPrimary)
@@ -79,6 +109,21 @@ internal fun AntintwrkAuthChallengeView(
 @Composable
 internal fun AntintwrkDeviceChallengePreview() = ElementPreview {
     AntintwrkAuthChallengeView(AntintwrkAuthStage.DEVICE, "", false, false, {}, {}, {})
+}
+
+@PreviewsDayNight
+@Composable
+internal fun AntintwrkApprovedDeviceChallengePreview() = ElementPreview {
+    AntintwrkAuthChallengeView(
+        AntintwrkAuthStage.DEVICE,
+        "",
+        false,
+        false,
+        {},
+        {},
+        {},
+        deviceConfirmation = AntintwrkDeviceConfirmation(true, true, false, "12AB34CD"),
+    )
 }
 
 @PreviewsDayNight

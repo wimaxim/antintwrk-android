@@ -30,6 +30,32 @@ class AntintwrkAuthChallengeViewTest {
     }
 
     @Test
+    fun `approved device shows the comparison code and never presents a code entry`() {
+        var checked = false
+        var chosen: AntintwrkDeviceMethod? = null
+        compose.setContent {
+            AntintwrkAuthChallengeView(
+                AntintwrkAuthStage.DEVICE,
+                "",
+                false,
+                false,
+                {},
+                {},
+                {},
+                deviceConfirmation = AntintwrkDeviceConfirmation(true, true, false, "12AB34CD"),
+                onDeviceMethod = { chosen = it },
+                onCheckApproval = { checked = true },
+            )
+        }
+        compose.onNodeWithText("12AB34CD").assertIsDisplayed()
+        compose.onNodeWithText("Continue").assertDoesNotExist()
+        compose.onNodeWithText("Check approval").performClick()
+        compose.onNodeWithText("Send a code by email").performClick()
+        assertThat(checked).isTrue()
+        assertThat(chosen).isEqualTo(AntintwrkDeviceMethod.EMAIL)
+    }
+
+    @Test
     fun `busy two factor challenge disables duplicate submissions and shows the recovery error`() {
         compose.setContent { AntintwrkAuthChallengeView(AntintwrkAuthStage.TOTP, "", true, true, {}, {}, {}) }
         compose.onNodeWithText("Enter your authenticator code").assertIsDisplayed()
