@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -48,6 +49,55 @@ class AntintwrkNativeAuthClientTest {
     }
 
     private fun session(stage: String) = MockResponse().setBody("{\"stage\":\"$stage\",\"csrf\":\"$csrf\"}")
+
+    @Test
+    fun `native domain transfer installs the Rust session only for the receiving origin`() = runTest {
+        val source = AntintwrkSocialOrigins.RUSSIAN
+        val receiver = AntintwrkSocialOrigins.PUBLIC
+        val matrix = "@u42:antintwrk.com"
+        val binding = "b".repeat(64)
+        val receiverCsrf = "c".repeat(64)
+        val ticket = "d".repeat(64)
+        val sourceToken = "1".repeat(64)
+        val receiverToken = "2".repeat(64)
+        val cookieManager = CookieManager.getInstance()
+        client.clearLocalSession()
+        cookieManager.setCookie(source, "__Host-qwerty_session=$sourceToken; Path=/; Secure; HttpOnly; SameSite=Lax")
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            require(request.url.host in setOf("antimsg.com", "antintwrk.com"))
+            chain.proceed(request.newBuilder().url(server.url(request.url.encodedPath)).build())
+        }.build()
+        val sourceClient = AntintwrkNativeAuthClient(source, transport)
+        server.enqueue(
+            MockResponse().setBody("""{"stage":"LOGIN","csrf":"$receiverCsrf","domainBinding":"$binding"}""")
+                .addHeader("Set-Cookie", "__Host-qsn-passkey=${"3".repeat(64)}; Path=/; Secure; HttpOnly; SameSite=Lax")
+        )
+        server.enqueue(MockResponse().setBody("""{"ticket":"$ticket","matrixUserId":"$matrix"}"""))
+        server.enqueue(
+            MockResponse().setBody("""{"matrixUserId":"$matrix"}""")
+                .addHeader("Set-Cookie", "__Host-qwerty_session=$receiverToken; Path=/; Secure; HttpOnly; SameSite=Lax")
+                .addHeader("Set-Cookie", "__Host-qwerty_native_pending=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+        )
+        server.enqueue(MockResponse().setBody("""{"stage":"AUTHENTICATED","csrf":"$receiverCsrf","matrixUserId":"$matrix"}"""))
+
+        val admission = AntintwrkAuthSession(AntintwrkAuthStage.AUTHENTICATED, csrf, matrixUserId = matrix)
+        assertThat(sourceClient.transferSocialSession(receiver, admission).matrixUserId).isEqualTo(matrix)
+
+        val (bootstrap, issue, consume, restored) = (1..4).map { server.takeRequest(2, TimeUnit.SECONDS)!! }
+        assertThat(bootstrap.getHeader("Origin")).isEqualTo(receiver)
+        assertThat(bootstrap.getHeader("Cookie").orEmpty()).doesNotContain(sourceToken)
+        assertThat(issue.getHeader("Origin")).isEqualTo(source)
+        assertThat(issue.getHeader("Cookie")).contains(sourceToken)
+        assertThat(issue.body.readUtf8()).isEqualTo("action=social-domain-issue&target=https%3A%2F%2Fantintwrk.com&binding=$binding&csrf=$csrf")
+        assertThat(consume.getHeader("Origin")).isEqualTo(receiver)
+        assertThat(consume.getHeader("Cookie")).contains("__Host-qsn-passkey=")
+        assertThat(consume.getHeader("Cookie")).doesNotContain(sourceToken)
+        assertThat(consume.body.readUtf8()).isEqualTo("action=social-domain-consume&ticket=$ticket&csrf=$receiverCsrf")
+        assertThat(restored.getHeader("Cookie")).contains("__Host-qwerty_session=$receiverToken")
+        assertThat(cookieManager.getCookie(source)).contains("__Host-qwerty_session=$sourceToken")
+        assertThat(server.requestCount).isEqualTo(4)
+    }
 
     @Test
     fun `provider challenge after logout uses a fresh binding for options and verification`() = runTest {
