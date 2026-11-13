@@ -6,6 +6,8 @@ package io.element.android.appnav.antintwrk
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
@@ -84,6 +86,7 @@ class AntintwrkWebFeedController {
                 return false
             }
             if (routingProtected || loading && !failed) return false
+            clearReadRetries()
             pages.values.forEach {
                 it.stopLoading()
                 it.destroy()
@@ -122,6 +125,8 @@ class AntintwrkWebFeedController {
     private val urls = mutableMapOf<AntintwrkSection?, String>()
     private val pageLoading = mutableMapOf<AntintwrkSection?, Boolean>()
     private val pageFailures = mutableMapOf<AntintwrkSection?, Boolean>()
+    private val readRetryHandler = Handler(Looper.getMainLooper())
+    private val committedWaitPages = mutableSetOf<WebView>()
     private val waitRetries = mutableMapOf<WebView, Runnable>()
     private val waitAttempts = mutableMapOf<WebView, Pair<String, Int>>()
     private val failedReads = mutableMapOf<WebView, String>()
@@ -139,12 +144,15 @@ class AntintwrkWebFeedController {
         draftStates[tab] = false
         if (tab == activePage) currentUrl = url
     }
-    internal fun pageStarted(page: WebView, url: String?) {
-        waitRetries.remove(page)?.let(page::removeCallbacks)
+    internal fun pageStarted(page: WebView, url: String?): Boolean {
+        // A refused document can start after Chromium reports its HTTP error.
+        if (waitingForDocument(page, url) && page !in committedWaitPages) return false
+        waitRetries.remove(page)?.let(readRetryHandler::removeCallbacks)
         if (waitAttempts[page]?.first?.substringBefore('#') != url?.substringBefore('#')) waitAttempts.remove(page)
         failedReads.remove(page)
+        committedWaitPages.remove(page)
         if (incomingResourceLease?.page === page) clearIncomingDelivery()
-        val entry = pages.entries.firstOrNull { it.value === page } ?: return
+        val entry = pages.entries.firstOrNull { it.value === page } ?: return false
         val tab = entry.key
         url?.let { urls[tab] = it }
         pageLoading[tab] = true
@@ -153,6 +161,13 @@ class AntintwrkWebFeedController {
             loading = true
             failed = false
         }
+        return true
+    }
+    private fun waitingForDocument(page: WebView, url: String?): Boolean =
+        failedReads[page]?.substringBefore('#')?.let { it == url?.substringBefore('#') } == true
+
+    internal fun waitPageCommitted(page: WebView, url: String?) {
+        if (waitingForDocument(page, url)) committedWaitPages.add(page)
     }
     internal fun pageFailed(page: WebView) {
         val entry = pages.entries.firstOrNull { it.value === page } ?: return
@@ -164,8 +179,9 @@ class AntintwrkWebFeedController {
             failed = true
         }
     }
-    internal fun pageFinished(page: WebView, url: String?) {
-        val entry = pages.entries.firstOrNull { it.value === page } ?: return
+    internal fun pageFinished(page: WebView, url: String?): Boolean {
+        if (waitingForDocument(page, url)) return false
+        val entry = pages.entries.firstOrNull { it.value === page } ?: return false
         val tab = entry.key
         url?.let { urls[tab] = it }
         pageLoading[tab] = false
@@ -174,6 +190,7 @@ class AntintwrkWebFeedController {
             waitAttempts.remove(page)
         }
         if (view === page) loading = false
+        return true
     }
     internal fun waitForReadQueue(page: WebView, request: WebResourceRequest, response: WebResourceResponse): Boolean {
         if (response.statusCode != 503 || response.mimeType != "text/html" || request.method != "GET" || !hasPage(page)) return false
@@ -186,6 +203,7 @@ class AntintwrkWebFeedController {
             failedAddress
         }
         if (policy.embedded(address) != address) return false
+        committedWaitPages.remove(page)
         failedReads[page] = address
         val attempt = waitAttempts[page]?.takeIf { it.first == address }?.second ?: 0
         if (waitRetries.containsKey(page)) return true
@@ -194,11 +212,11 @@ class AntintwrkWebFeedController {
             val timer = Runnable {
                 waitRetries.remove(page)
                 if (view === page && failedReads[page] == address && !composing) {
-                    page.loadUrl(address, mapOf("Cache-Control" to "no-cache"))
+                    retryRead(page, address)
                 }
             }
             waitRetries[page] = timer
-            page.postDelayed(timer, seconds * (1L shl attempt) * 1000 + kotlin.random.Random.nextLong(seconds * 1000L))
+            readRetryHandler.postDelayed(timer, seconds * (1L shl attempt) * 1000 + kotlin.random.Random.nextLong(seconds * 1000L))
         }
         return true
     }
@@ -433,13 +451,24 @@ class AntintwrkWebFeedController {
         applyPreparedRouting()
         val target = (view?.let(failedReads::get) ?: currentUrl)?.let(policy::embedded) ?: return
         view?.let { page ->
-            waitRetries.remove(page)?.let(page::removeCallbacks)
+            waitRetries.remove(page)?.let(readRetryHandler::removeCallbacks)
             waitAttempts.remove(page)
         }
         failed = false
         loading = true
         // Explicit refresh revalidates the document without replaying a form POST.
-        view?.loadUrl(target, mapOf("Cache-Control" to "no-cache"))
+        view?.let { retryRead(it, target) }
+    }
+
+    private fun retryRead(page: WebView, address: String) {
+        failedReads.remove(page)
+        // Reload the committed refused GET to force a request even with #fragment.
+        // A previous committed page may have been submitted by POST.
+        if (committedWaitPages.remove(page) && page.url == address && '#' in address) {
+            page.reload()
+        } else {
+            page.loadUrl(address, mapOf("Cache-Control" to "no-cache"))
+        }
     }
 
     /** Recovery uses GET and never replays a form POST or a payment submission. */
@@ -453,9 +482,10 @@ class AntintwrkWebFeedController {
         }
     }
     fun rendererGone(renderer: WebView) {
-        waitRetries.remove(renderer)?.let(renderer::removeCallbacks)
+        waitRetries.remove(renderer)?.let(readRetryHandler::removeCallbacks)
         waitAttempts.remove(renderer)
         failedReads.remove(renderer)
+        committedWaitPages.remove(renderer)
         val active = view === renderer
         if (active) {
             fileCallback?.onReceiveValue(null)
@@ -476,11 +506,16 @@ class AntintwrkWebFeedController {
         }
         renderer.destroy()
     }
-    fun destroy() {
-        waitRetries.forEach { (page, callback) -> page.removeCallbacks(callback) }
+    private fun clearReadRetries() {
+        waitRetries.values.forEach(readRetryHandler::removeCallbacks)
         waitRetries.clear()
         waitAttempts.clear()
         failedReads.clear()
+        committedWaitPages.clear()
+    }
+
+    fun destroy() {
+        clearReadRetries()
         clearIncomingDelivery()
         pendingRouting = null
         onTransportFailure = {}
@@ -776,15 +811,17 @@ internal fun AntintwrkWebFeed(controller: AntintwrkWebFeedController, backEnable
                             return true
                         }
                         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                            controller.pageStarted(view, url)
-                            if (controller.view === view) {
+                            if (controller.pageStarted(view, url) && controller.view === view) {
                                 controller.updateEditor(android.net.Uri.parse(url.orEmpty()).path?.trimEnd('/')?.endsWith("/hero-compose") == true)
                                 controller.loading = true
                                 controller.failed = false
                             }
                         }
+                        override fun onPageCommitVisible(view: WebView, url: String?) {
+                            controller.waitPageCommitted(view, url)
+                        }
                         override fun onPageFinished(view: WebView, url: String?) {
-                            controller.pageFinished(view, url)
+                            if (!controller.pageFinished(view, url)) return
                             AntintwrkWebOverlays.install(view, policy)
                             if (url != null && controller.pageSection(view) == AntintwrkSection.Feed) {
                                 view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
@@ -810,10 +847,7 @@ internal fun AntintwrkWebFeed(controller: AntintwrkWebFeedController, backEnable
                         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                             if (request.isForMainFrame) {
                                 controller.pageFailed(view)
-                                if (controller.waitForReadQueue(view, request, response)) {
-                                    view.stopLoading()
-                                    return
-                                }
+                                if (controller.waitForReadQueue(view, request, response)) return
                                 if (response.statusCode in setOf(500, 502, 503, 504) && controller.view === view) controller.onTransportFailure()
                                 if (response.statusCode == 401 && controller.view === view) controller.onAuthRequired()
                             }
