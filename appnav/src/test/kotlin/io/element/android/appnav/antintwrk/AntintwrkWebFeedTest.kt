@@ -438,8 +438,35 @@ class AntintwrkWebFeedTest : RobolectricTest() {
         runOnIdle { assertThat(controller.failed).isFalse() }
     }
 
-    private fun request(main: Boolean) = object : android.webkit.WebResourceRequest {
-        override fun getUrl() = android.net.Uri.parse("https://antimsg.com/en/hero-feed?app=1")
+    @Test
+    fun `read queue retries the failed address without triggering regional recovery`() = runAndroidComposeUiTest {
+        lateinit var controller: AntintwrkWebFeedController
+        setSafeContent {
+            ElementTheme {
+                controller = rememberAntintwrkWebFeedController()
+                AntintwrkWebFeed(controller, backEnabled = true)
+            }
+        }
+        val target = "https://antimsg.com/en/discover?q=%23news&app=1#results"
+        val response = android.webkit.WebResourceResponse("text/html", "utf-8", java.io.ByteArrayInputStream(byteArrayOf())).apply {
+            setStatusCodeAndReasonPhrase(503, "Service Unavailable")
+            responseHeaders = mapOf("Retry-After" to "60")
+        }
+        runOnIdle {
+            val page = controller.view!!
+            var transportFailures = 0
+            controller.onTransportFailure = { transportFailures++ }
+            page.webViewClient.onReceivedHttpError(page, request(true, target), response)
+            assertThat(transportFailures).isEqualTo(0)
+            assertThat(controller.failed).isTrue()
+            controller.retry()
+            assertThat(org.robolectric.Shadows.shadowOf(page).lastLoadedUrl).isEqualTo(target)
+            assertThat(controller.failed).isFalse()
+        }
+    }
+
+    private fun request(main: Boolean, url: String = "https://antimsg.com/en/hero-feed?app=1") = object : android.webkit.WebResourceRequest {
+        override fun getUrl() = android.net.Uri.parse(url)
         override fun isForMainFrame() = main
         override fun isRedirect() = false
         override fun hasGesture() = false
