@@ -14,19 +14,25 @@ import io.mockk.verify
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONObject
 import org.junit.After
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -49,6 +55,99 @@ class AntintwrkNativeAuthClientTest {
     }
 
     private fun session(stage: String) = MockResponse().setBody("{\"stage\":\"$stage\",\"csrf\":\"$csrf\"}")
+
+    @Test
+    fun `owned native account revokes both sessions at working ingress`() = runBlocking {
+        val fixturePath = System.getenv("ANTINTWRK_OWNED_LOGOUT_FIXTURE")
+        assumeTrue(fixturePath != null)
+        val fixture = JSONObject(File(requireNotNull(fixturePath)).readText())
+        val email = fixture.getString("email")
+        check(email.matches(Regex("ant-beta-login-[0-9a-f]{16}@example\\.invalid")))
+        val actor = "@u${fixture.getInt("actor")}:antintwrk.com"
+        val source = AntintwrkSocialOrigins.RUSSIAN
+        val receiver = AntintwrkSocialOrigins.PUBLIC
+        val transport = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .callTimeout(12, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                check(request.url.scheme == "https" && request.url.host in setOf("antimsg.com", "antintwrk.com"))
+                val action = when (request.url.encodedPath) {
+                    "/antintwrk_mobile.php" -> (request.body as FormBody).value(0)
+                    "/api/identity/bootstrap" -> {
+                        check(request.method == "GET")
+                        "bootstrap"
+                    }
+                    else -> error("Unexpected acceptance route")
+                }
+                check(action in setOf("session", "login", "social-domain-issue", "social-domain-consume", "logout", "bootstrap"))
+                val response = chain.proceed(request)
+                val refusal = if (response.isSuccessful) {
+                    ""
+                } else {
+                    runCatching { JSONObject(response.peekBody(1024).string()).optString("error") }
+                        .getOrDefault("").takeIf { it.matches(Regex("[A-Z_]{1,48}")) }.orEmpty()
+                }
+                println("ANT_NATIVE_WIRE ${request.url.host} $action ${response.code} $refusal")
+                if (response.header("X-Qwerty-Engine") != "rust") {
+                    response.close()
+                    error("Native request missed the Rust selection")
+                }
+                response
+            }.build()
+        suspend fun authenticated(origin: String, session: String, expected: Boolean): Unit = withContext(Dispatchers.IO) {
+            val request = Request.Builder().url("$origin/api/identity/bootstrap")
+                .header("User-Agent", AntintwrkNativeAuthClient.USER_AGENT)
+                .header("Cookie", "__Host-qwerty_engine=rust; $session").build()
+            transport.newCall(request).execute().use { response ->
+                check(response.isSuccessful)
+                val body = response.body.source()
+                body.request(8193)
+                check(body.buffer.size <= 8192)
+                val identity = JSONObject(body.buffer.readUtf8())
+                check(identity.getBoolean("authenticated") == expected)
+                if (expected) check(identity.getInt("actor_id") == fixture.getInt("actor"))
+            }
+        }
+        val sourceClient = AntintwrkNativeAuthClient(source, transport)
+        val receiverClient = AntintwrkNativeAuthClient(receiver, transport)
+        sourceClient.clearLocalSessions()
+        AntintwrkSocialCookieEpoch.awaitClear()
+        val jar = CookieManager.getInstance()
+        for (origin in AntintwrkSocialOrigins.allowed) {
+            jar.setCookie(origin, "__Host-qwerty_engine=rust; Path=/; Secure; SameSite=Lax")
+        }
+        var former = emptyMap<String, String>()
+        var confirmed = false
+        try {
+            val guest = sourceClient.session()
+            check(guest.stage == AntintwrkAuthStage.LOGIN)
+            val signed = sourceClient.login(email, fixture.getString("password"), "en", guest.csrf)
+            check(signed.stage == AntintwrkAuthStage.AUTHENTICATED && signed.matrixUserId == actor)
+            val transferred = sourceClient.transferSocialSession(receiver, signed)
+            check(transferred.stage == AntintwrkAuthStage.AUTHENTICATED && transferred.matrixUserId == actor)
+
+            former = sourceClient.clearLocalSessions()
+            AntintwrkSocialCookieEpoch.awaitClear()
+            val tokens = listOf(source, receiver).associateWith { origin ->
+                val fields = former.getValue(origin).split(';').map(String::trim)
+                println("ANT_NATIVE_EMPTY_PENDING ${origin.substringAfter("https://")} ${fields.count { it == "__Host-qwerty_native_pending=" }}")
+                fields.single { it.startsWith("__Host-qwerty_session=") }
+            }
+            check(tokens.getValue(source) != tokens.getValue(receiver))
+            for ((origin, token) in tokens) authenticated(origin, token, expected = true)
+            sourceClient.revokeSocialSessions(former, actor, "")
+            for ((origin, token) in tokens) {
+                authenticated(origin, token, expected = false)
+                check(jar.getCookie(origin).isNullOrEmpty())
+            }
+            confirmed = true
+        } finally {
+            if (!confirmed) {
+                val pendingCleanup = if (former.isEmpty()) sourceClient.clearLocalSessions() else former
+                sourceClient.revokeSocialSessions(pendingCleanup, actor, "")
+            }
+        }
+    }
 
     @Test
     fun `native domain transfer retains two sessions and logout revokes both`() = runTest {

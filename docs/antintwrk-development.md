@@ -25,6 +25,16 @@ Robolectric test used the actual native client and two local HTTP fixtures.
 The test passed both transfer and sign-out. Android-server sign-out on a physical phone has
 separate acceptance.
 
+The opt-in `owned native account revokes both sessions at working ingress`
+case ran the same Android client through public HTTPS nginx against the Rust
+selection on `antimsg.com` and `antintwrk.com`. The already signed-in account
+transferred to the second host. An independent GET of identity bootstrap
+authenticated each original session before sign-out and refused both after
+the two native logout calls. Each check used just the host's original session
+cookie and the Rust selection cookie. The test driver supplies an owned,
+disposable account in private `ANTINTWRK_OWNED_LOGOUT_FIXTURE` input. The
+account and temporary input were removed after the check.
+
 ## 9 October 2026 — Play Billing foundation and project notices
 
 Gplay-only Billing 9.1.0 is connected to the native activity lifecycle; product/ownership query APIs have bounded timeouts. This prepares integration, but paid checkout and server verification are not active: blue-badge integration waits for the parallel web implementation. Owner clarified Kindness purchases in Android also use Play Billing; independent Ukraine/David assistance keeps third-party providers without purchasing app points/features.
