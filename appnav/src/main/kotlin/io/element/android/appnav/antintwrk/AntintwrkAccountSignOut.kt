@@ -4,7 +4,6 @@ package io.element.android.appnav.antintwrk
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 
 internal object AntintwrkAccountSignOut {
     fun matches(matrixActor: String?, sourceActor: String?, validMatrixSession: Boolean): Boolean =
@@ -18,7 +17,7 @@ internal object AntintwrkAccountSignOut {
         val client = AntintwrkNativeAuthClient()
         val push = AntintwrkSocialPushStore(context)
         val fid = push.fid
-        val snapshot = client.clearLocalSession()
+        val snapshots = client.clearLocalSessions()
         val credentialCleanup = AntintwrkNativeCredentials.cleanupToken()
         synchronized(io.element.android.libraries.push.api.PushAccountPolicyLock.monitor) {
             preferences.edit().putBoolean("logged-out", true).putString("logged-out-actor", matrixActor)
@@ -36,15 +35,7 @@ internal object AntintwrkAccountSignOut {
             }
             // Revocation is best effort and uses only the old cookie snapshot. A new
             // social login must never receive cookie headers from this cleanup job.
-            runCatching {
-                withTimeout(10_000) {
-                    val session = client.session(snapshot)
-                    if (session.matrixUserId == matrixActor) {
-                        if (fid.isNotEmpty()) runCatching { client.push("push-unsubscribe", session.csrf, mapOf("fid" to fid), snapshot) }
-                        client.logout(session.csrf, snapshot)
-                    }
-                }
-            }
+            client.revokeSocialSessions(snapshots, matrixActor, fid)
         }
     }
 }

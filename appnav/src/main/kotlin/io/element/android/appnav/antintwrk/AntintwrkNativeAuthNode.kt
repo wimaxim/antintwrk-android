@@ -763,7 +763,7 @@ internal fun AntintwrkNativeAppView(
                 val pushFid = pushStore.fid
                 busy = true
                 webController.destroy()
-                val cookieSnapshot = client.clearLocalSession()
+                val cookieSnapshots = client.clearLocalSessions()
                 val credentialCleanup = AntintwrkNativeCredentials.cleanupToken()
                 AntintwrkMessengerRoutes.clear()
                 AntintwrkAppNavigation.clear()
@@ -783,20 +783,7 @@ internal fun AntintwrkNativeAppView(
                 webController.authOrigin = AntintwrkSocialOrigins.RUSSIAN
                 scope.launch {
                     try {
-                        withTimeout(10_000) {
-                        if (pushFid.isNotEmpty()) {
-                            runCatching {
-                            withTimeout(
-                                5_000
-                            ) { client.push("push-unsubscribe", current.csrf, mapOf("fid" to pushFid), cookieSnapshot) }
-                        }
-                        }
-                        client.logout(current.csrf, cookieSnapshot)
-                        }
-                    } catch (cancelled: CancellationException) {
-                        if (cancelled !is TimeoutCancellationException) throw cancelled
-                    } catch (_: Exception) {
-                        // The old server session cannot restore cookies or admission.
+                        client.revokeSocialSessions(cookieSnapshots, current.matrixUserId, pushFid)
                     } finally {
                         if (accountPreferences.getBoolean("logged-out", false)) runCatching { credentials.clear(credentialCleanup) }
                     }

@@ -16,6 +16,15 @@ Use the root-owned `AntintwrkWebFeedController.origin` for social page URLs, act
 
 Keep native auth/passkey RP and all messenger transports stable. Each origin owns its cookies/CSRF; a native one-use receiving-cookie-bound server grant transfers admission. Never copy raw cookies to the other host or pass secrets to JS. Logout clears both social origins, invalidates delayed writes and retains the existing SDK logout/recovery contract. Public sharing always uses antintwrk.com. Actor changes hide old content until the new origin is ready. Implementation and verification: ../docs/geo-social-routing-2026-10-10.md in the shared mobile workspace. Backend source stays outside this client repository. Physical-phone passkey and complete Russian new-device email verification remain separate acceptance; no push.
 
+The 22 November sign-out correction snapshots both social hosts under the
+same cookie lock. After local sign-out, each host's session is checked against
+the departing Matrix actor and revoked with its own cookie and CSRF. A newly
+issued form proof stays in that request chain. Logout transport cannot install
+the old session or any replacement session returned by the server. The
+Robolectric test used the actual native client and two local HTTP fixtures.
+The test passed both transfer and sign-out. Android-server sign-out on a physical phone has
+separate acceptance.
+
 ## 9 October 2026 — Play Billing foundation and project notices
 
 Gplay-only Billing 9.1.0 is connected to the native activity lifecycle; product/ownership query APIs have bounded timeouts. This prepares integration, but paid checkout and server verification are not active: blue-badge integration waits for the parallel web implementation. Owner clarified Kindness purchases in Android also use Play Billing; independent Ukraine/David assistance keeps third-party providers without purchasing app points/features.

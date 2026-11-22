@@ -51,7 +51,7 @@ class AntintwrkNativeAuthClientTest {
     private fun session(stage: String) = MockResponse().setBody("{\"stage\":\"$stage\",\"csrf\":\"$csrf\"}")
 
     @Test
-    fun `native domain transfer installs the Rust session only for the receiving origin`() = runTest {
+    fun `native domain transfer retains two sessions and logout revokes both`() = runTest {
         val source = AntintwrkSocialOrigins.RUSSIAN
         val receiver = AntintwrkSocialOrigins.PUBLIC
         val matrix = "@u42:antintwrk.com"
@@ -97,6 +97,47 @@ class AntintwrkNativeAuthClientTest {
         assertThat(restored.getHeader("Cookie")).contains("__Host-qwerty_session=$receiverToken")
         assertThat(cookieManager.getCookie(source)).contains("__Host-qwerty_session=$sourceToken")
         assertThat(server.requestCount).isEqualTo(4)
+
+        val refreshedProof = "e".repeat(64)
+        val replacementToken = "f".repeat(64)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val sourceRequest = request.getHeader("Origin") == source
+                val body = request.body.clone().readUtf8()
+                val nonce = if (sourceRequest) csrf else receiverCsrf
+                return when (body) {
+                    "action=session" -> MockResponse().setBody("""{"stage":"AUTHENTICATED","csrf":"$nonce","matrixUserId":"$matrix"}""").apply {
+                        if (sourceRequest) {
+                            addHeader("Set-Cookie", "__Host-qsn-passkey=$refreshedProof; Path=/; Secure; HttpOnly; SameSite=Lax")
+                            addHeader("Set-Cookie", "__Host-qwerty_session=$replacementToken; Path=/; Secure; HttpOnly; SameSite=Lax")
+                        }
+                    }
+                    "action=logout&csrf=$nonce" -> MockResponse().setBody("OK")
+                    else -> MockResponse().setResponseCode(400)
+                }
+            }
+        }
+        val snapshots = sourceClient.clearLocalSessions()
+        AntintwrkSocialCookieEpoch.awaitClear()
+        sourceClient.revokeSocialSessions(snapshots, matrix, "")
+        val signOutRequests = (1..4).map { requireNotNull(server.takeRequest(2, TimeUnit.SECONDS)) }
+        val byOrigin = signOutRequests.groupBy { it.getHeader("Origin") }
+        assertThat(byOrigin.keys).containsExactly(source, receiver)
+        for ((origin, expectedToken, otherToken, nonce) in listOf(
+            listOf(source, sourceToken, receiverToken, csrf),
+            listOf(receiver, receiverToken, sourceToken, receiverCsrf),
+        )) {
+            val requests = requireNotNull(byOrigin[origin])
+            assertThat(requests.map { it.body.readUtf8() }).containsExactly("action=session", "action=logout&csrf=$nonce").inOrder()
+            for (request in requests) {
+                assertThat(request.getHeader("Cookie")).contains("__Host-qwerty_session=$expectedToken")
+                assertThat(request.getHeader("Cookie")).doesNotContain(otherToken)
+                assertThat(request.getHeader("Cookie")).doesNotContain(replacementToken)
+            }
+        }
+        assertThat(byOrigin.getValue(source).last().getHeader("Cookie")).contains("__Host-qsn-passkey=$refreshedProof")
+        assertThat(cookieManager.getCookie(source).orEmpty()).isEmpty()
+        assertThat(cookieManager.getCookie(receiver).orEmpty()).isEmpty()
     }
 
     @Test

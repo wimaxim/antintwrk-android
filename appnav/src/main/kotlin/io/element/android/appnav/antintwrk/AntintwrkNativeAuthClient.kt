@@ -6,9 +6,13 @@ package io.element.android.appnav.antintwrk
 import android.webkit.CookieManager
 import io.element.android.appnav.BuildConfig
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
+import okhttp3.Cookie
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -51,9 +55,15 @@ internal class AntintwrkNativeAuthClient(
 ) {
     companion object {
         const val USER_AGENT = "ANTINTWRK Android native-client/1.0 app/${BuildConfig.ANTINTWRK_APP_VERSION} (+https://qwertynetworks.com)"
+        private const val FORM_PROOF = "__Host-qsn-passkey"
     }
 
-    private suspend fun post(action: String, fields: Map<String, String> = emptyMap(), cookieSnapshot: String? = null): String {
+    private suspend fun post(
+        action: String,
+        fields: Map<String, String> = emptyMap(),
+        cookieSnapshot: String? = null,
+        captureFormProof: ((String) -> Unit)? = null,
+    ): String {
         if (cookieSnapshot == null) AntintwrkSocialCookieEpoch.awaitClear()
         return withContext(Dispatchers.IO) {
         val epoch = transferEpoch ?: if (action in setOf("login", "passkey", "google", "google-register")) {
@@ -88,6 +98,11 @@ internal class AntintwrkNativeAuthClient(
             require(source.buffer.size <= 65536) { "Request failed" }
             val result = source.buffer.readUtf8()
             if (!response.isSuccessful) throw AntintwrkRequestError(runCatching { JSONObject(result).optString("error") }.getOrDefault(""), response.code)
+            if (captureFormProof != null) {
+                response.headers.values("Set-Cookie").mapNotNull { Cookie.parse(request.url, it) }
+                    .singleOrNull { it.name == FORM_PROOF && it.hostOnly && it.secure && it.path == "/" && it.expiresAt > System.currentTimeMillis() }
+                    ?.value?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }?.let(captureFormProof)
+            }
             result
         }
         }
@@ -155,8 +170,11 @@ internal class AntintwrkNativeAuthClient(
         }
     }
 
-    suspend fun session(cookieSnapshot: String? = null): AntintwrkAuthSession {
-        val json = JSONObject(post("session", cookieSnapshot = cookieSnapshot))
+    suspend fun session(cookieSnapshot: String? = null): AntintwrkAuthSession =
+        decodeSession(post("session", cookieSnapshot = cookieSnapshot))
+
+    private fun decodeSession(payload: String): AntintwrkAuthSession {
+        val json = JSONObject(payload)
         val csrf = json.getString("csrf")
         require(csrf.matches(Regex("[a-f0-9]{64}")))
         val stage = AntintwrkAuthStage.valueOf(json.getString("stage"))
@@ -303,11 +321,19 @@ internal class AntintwrkNativeAuthClient(
         return session()
     }
 
-    /** Clear immediately; return only an in-memory snapshot for bounded server cleanup. */
-    fun clearLocalSession(): String = synchronized(AntintwrkSocialCookieEpoch.monitor) {
+    /** Clear immediately; return only in-memory snapshots for bounded server cleanup. */
+    fun clearLocalSessions(): Map<String, String> = clearCookieState { cookies ->
+        AntintwrkSocialOrigins.allowed.mapNotNull { target ->
+            cookies.getCookie(target)?.takeIf(String::isNotBlank)?.let { target to it }
+        }.toMap()
+    }
+
+    fun clearLocalSession(): String = clearCookieState { it.getCookie(origin).orEmpty() }
+
+    private fun <T> clearCookieState(snapshot: (CookieManager) -> T): T = synchronized(AntintwrkSocialCookieEpoch.monitor) {
         val clearing = AntintwrkSocialCookieEpoch.beginClear()
         val cookies = CookieManager.getInstance()
-        val snapshot = cookies.getCookie(origin).orEmpty()
+        val previous = snapshot(cookies)
         // This is the app-private WebView jar, not Chrome's browser cookies. Cookie
         // names alone cannot delete Domain/Path/HttpOnly variants or MAS SSO state.
         try {
@@ -322,7 +348,43 @@ internal class AntintwrkNativeAuthClient(
             clearing.completeExceptionally(failure)
             throw failure
         }
-        snapshot
+        previous
+    }
+
+    suspend fun revokeSocialSessions(snapshots: Map<String, String>, actor: String?, pushFid: String) = supervisorScope {
+        if (actor == null) return@supervisorScope
+        for ((target, snapshot) in snapshots) {
+            require(target in AntintwrkSocialOrigins.allowed)
+            launch {
+                val client = AntintwrkNativeAuthClient(target, http.newBuilder().callTimeout(4, TimeUnit.SECONDS).build())
+                try {
+                    client.revokeSnapshot(snapshot, actor, if (target == origin) pushFid else "")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Local sign-out has completed, and the other host has its own cleanup.
+                }
+            }
+        }
+    }
+
+    private suspend fun revokeSnapshot(snapshot: String, actor: String, pushFid: String) {
+        var proof: String? = null
+        val session = decodeSession(post("session", cookieSnapshot = snapshot, captureFormProof = { proof = it }))
+        if (session.stage != AntintwrkAuthStage.AUTHENTICATED || session.matrixUserId != actor) return
+        val cookies = proof?.let { fresh ->
+            (snapshot.split(';').map(String::trim).filterNot { it.substringBefore('=') == FORM_PROOF } + "$FORM_PROOF=$fresh").joinToString("; ")
+        } ?: snapshot
+        if (pushFid.isNotEmpty()) {
+            try {
+                push("push-unsubscribe", session.csrf, mapOf("fid" to pushFid), cookies)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A failed push unsubscribe must still allow revocation of the old session.
+            }
+        }
+        logout(session.csrf, cookies)
     }
 
     suspend fun logout(csrf: String, cookieSnapshot: String? = null) {
