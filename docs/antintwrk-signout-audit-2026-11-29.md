@@ -93,6 +93,86 @@ or a product logout defect as proven. The separate debug package did **not**
 reproduce the crash across the complete restart/relogin cycle. This remains a
 specific release-upgrade acceptance limitation, not permission to erase data.
 
+### Follow-up: exact encrypted store and logout ordering
+
+The existing release mapping file has exactly the map ID from the crash:
+`1085993ece74f22065acc80ee7f044cf99e3271c88db9f97c10a20c68f83a3c6`.
+Its relevant frames resolve as follows:
+
+- Obfuscated `DefaultAudioFocus$MetroFactory.invoke:67` resolves to
+  `PushHistoryBindingContainer.providesPushDatabase:44` (mapping range 58–70).
+- Obfuscated `CreateKCallableVisitor.getSecret:54` resolves to
+  `RandomDatabaseSecretProvider.getSecret:35` (mapping range 50–57), the existing
+  encrypted-file read branch, not secret generation.
+- This selects `context.getDatabasePath("push_database.key")`, read before
+  opening `push_database.db`. The failure is in decrypting the wrapper containing
+  the SQLCipher key, not proven corruption of the SQLCipher database itself and
+  not a Matrix history key file.
+
+Read-only Package Manager observations on the preserved installation: app UID
+**10213**, package `com.antintwrk.app`, version **1.0.46 / 460**, data directory
+`/data/user/0/com.antintwrk.app`, first installation 14 October and last update
+28 October. The owner of the Android app sandbox is that UID. Individual file
+inode ownership, sizes and timestamps were **not** observable: ordinary ADB `stat`
+returned Permission denied and `run-as` returned package not debuggable. No root,
+data extraction, signing change or protective-setting bypass was attempted.
+
+Resolved store locations and key sources (paths derived from the matched release
+frame and Android's reported data directory; private file contents not read):
+
+| Object | Location / source |
+| --- | --- |
+| Encrypted database key file | `/data/user/0/com.antintwrk.app/databases/push_database.key` |
+| Push notification history database | `/data/user/0/com.antintwrk.app/databases/push_database.db` |
+| Tink keyset preferences | `/data/user/0/com.antintwrk.app/shared_prefs/__androidx_security_crypto_encrypted_file_pref__.xml` |
+| Keyset preference entry | `__androidx_security_crypto_encrypted_file_keyset__` |
+| Android Keystore master alias | `_androidx_security_master_key_`, app UID namespace |
+
+`EncryptedFile` uses AES256_GCM_HKDF_4KB StreamingAead and the file's basename as
+associated data. The keyset is shared by these encrypted-file wrappers within the
+app, distinct from the Matrix custody vault. The cached Tink 1.23.0 implementation
+also has a global lock around keyset read/generation; an ordinary same-process
+initialization race is not established by this crash.
+
+Checked the logout order and cleanup namespaces:
+
+1. `RustMatrixClient.logout` first revokes remotely, then calls `destroy`, then
+   deletes only session `files/sessions/<uuid>` and `cache/<uuid>` directories,
+   then removes its session-store entry. These paths do not contain the global
+   push database or keyset preferences.
+2. The push session listener removes that actor's entry in
+   `push_client_secret_store` and its per-session push store. That client secret
+   is not the encrypted-database keyset. The separate explicit reset-history
+   action deletes table rows/preferences, not the shared encryption keyset.
+3. Last-session lockscreen cleanup deletes only
+   `elementx.SECRET_KEY_ALIAS_PIN_CODE` and `elementx.SECRET_KEY_ALIAS_BIOMETRIC`,
+   not `_androidx_security_master_key_`.
+4. Social logout clears its own cookies/account hints/push routes and Credential
+   Manager sign-in state. No source path found deletes the Tink preferences or
+   its master alias during managed logout.
+5. Database migration can replace a database secret, but this exception occurs
+   while reading the existing key **before** opening the database and invoking
+   its migration callback. It is not evidence that logout ran that migration.
+
+Observed order remains: old release login and readable chat list → SDK revoke
+200 → unexpected emulator guest reboot → Welcome → ordinary relogin → this
+encrypted-file read exception. A later cold boot did not repair it. There are
+no pre-incident keyset/file metadata to prove which object changed, whether
+associated data differed, or whether a ciphertext was damaged. No product defect
+that deletes the live keyset during logout was demonstrated; no speculative
+cryptographic repair was applied.
+
+Safe remaining path: preserve this AVD and app sandbox. If further investigation
+is authorized to update that installation, use an update signed compatibly with
+the existing app to collect only file existence/size/timestamps, keyset-entry
+presence and Keystore-alias presence **before** invoking any create-or-load
+helper. Keep key bytes, keyset contents and database data private, and fail without
+reset/rekey on an unreadable existing file. This step was not performed because
+the current follow-up explicitly forbids changing the existing installation.
+No new build, server action, logout repetition or debug acceptance campaign was
+needed for this diagnosis. The emulator was started only for package/permission
+metadata and stopped afterward; no task temporary files were created.
+
 After final UI sign-out, airplane mode was confirmed disabled and the owned
 emulator stopped. Checked file ownership, open-file handles and absence of an
 Android build before deleting the task screenshot, five diagnostic APK variants
