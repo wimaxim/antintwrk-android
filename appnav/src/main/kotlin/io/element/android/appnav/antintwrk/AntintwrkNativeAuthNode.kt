@@ -76,7 +76,6 @@ internal fun AntintwrkNativeAppView(
     onRequestSignOut: (() -> Unit)? = null,
     onPrepareRecovery: (suspend () -> Boolean)? = null,
     recoveryStates: kotlinx.coroutines.flow.StateFlow<io.element.android.libraries.matrix.api.encryption.RecoveryState>? = null,
-    onRecoveredSignOut: (suspend () -> Unit)? = null,
     onSwitchMatrixAccount: ((String) -> Unit)? = null,
     onOpenChats: (suspend () -> Unit)? = null,
     onOpenAppPreference: (suspend (io.element.android.features.preferences.api.PreferencesEntryPoint.InitialTarget) -> Unit)? = null,
@@ -721,24 +720,9 @@ internal fun AntintwrkNativeAppView(
                 admissionEpoch.advance()
                 if (matrixUserId != null && matrixUserId == (session?.matrixUserId ?: accountPreferences.getString("social-actor", null)) &&
                     onRequestSignOut != null) {
-                    scope.launch {
-                        busy = true
-                        try {
-                            if (onRecoveredSignOut != null && onPrepareRecovery?.invoke() == true) {
-                                onRecoveredSignOut()
-                            } else {
-                                shellState.eventSink(AntintwrkShellEvent.Mode(AntintwrkMode.Messenger))
-                                onRequestSignOut()
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            shellState.eventSink(AntintwrkShellEvent.Mode(AntintwrkMode.Messenger))
-                            onRequestSignOut()
-                        } finally {
-                            busy = false
-                        }
-                    }
+                    // The session owner performs the guard once and owns progress/retry/cancel.
+                    shellState.eventSink(AntintwrkShellEvent.Mode(AntintwrkMode.Messenger))
+                    onRequestSignOut()
                 } else {
                 val current = session ?: return
                 scope.launch {

@@ -8,7 +8,10 @@ import io.element.android.libraries.matrix.api.encryption.EncryptionService
 import io.element.android.libraries.matrix.api.encryption.RecoveryException
 import io.element.android.libraries.matrix.api.encryption.RecoveryState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -86,7 +89,7 @@ internal class AntintwrkAccountRecovery(
             }
             ready
         } catch (failure: Exception) {
-            if (failure !is CancellationException) {
+            if (failure !is CancellationException || failure is TimeoutCancellationException && currentCoroutineContext().isActive) {
                 // Log only a fixed stage and exception type, never exception text or credentials.
                 Timber.w("Account recovery failed at %s (%s)", step, failure.javaClass.simpleName)
             }

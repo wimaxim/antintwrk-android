@@ -39,6 +39,7 @@ import io.element.android.appnav.antintwrk.AntintwrkAccountRecovery
 import io.element.android.appnav.antintwrk.AntintwrkDirectRoomResolver
 import io.element.android.appnav.antintwrk.AntintwrkLoadingView
 import io.element.android.appnav.antintwrk.AntintwrkNativeAppView
+import io.element.android.appnav.antintwrk.antintwrkManagedSignOut
 import io.element.android.appnav.di.SessionGraphFactory
 import io.element.android.libraries.architecture.NodeInputs
 import io.element.android.libraries.architecture.callback
@@ -51,7 +52,6 @@ import io.element.android.libraries.matrix.api.MatrixClient
 import io.element.android.libraries.matrix.api.core.UserId
 import io.element.android.libraries.matrix.api.core.toRoomIdOrAlias
 import io.element.android.libraries.matrix.ui.media.ImageLoaderHolder
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
@@ -103,15 +103,10 @@ class LoggedInAppScopeFlowNode(
         managedSignOutFailed = false
         lifecycleScope.launch {
             try {
-                if (accountRecovery.prepare() && attachSession().completeAppRecovery()) {
-                    inputs.matrixClient.logout(userInitiated = true, ignoreSdkError = false)
-                } else {
-                    managedSignOutFailed = true
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                managedSignOutFailed = true
+                managedSignOutFailed = !antintwrkManagedSignOut(
+                    prepareRecovery = { accountRecovery.prepare() && attachSession().completeAppRecovery() },
+                    logout = { inputs.matrixClient.logout(userInitiated = true, ignoreSdkError = false) },
+                )
             } finally {
                 managedSignOutBusy = false
             }
@@ -176,7 +171,6 @@ class LoggedInAppScopeFlowNode(
                 onRequestSignOut = ::requestManagedSignOut,
                 onPrepareRecovery = { accountRecovery.prepare() && attachSession().completeAppRecovery() },
                 recoveryStates = inputs.matrixClient.encryptionService.recoveryStateStateFlow,
-                onRecoveredSignOut = { inputs.matrixClient.logout(userInitiated = true, ignoreSdkError = false) },
                 onSwitchMatrixAccount = { callback.navigateToSocialAccount(it) },
                 onOpenChats = { attachSession().openAppChats() },
                 onOpenAppPreference = { target -> attachSession().openAppPreference(target) },

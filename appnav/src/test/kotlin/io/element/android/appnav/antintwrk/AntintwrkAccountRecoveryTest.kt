@@ -82,6 +82,36 @@ class AntintwrkAccountRecoveryTest {
     }
 
     @Test
+    fun `expired social admission preserves recovery and retry uses renewed admission`() = runTest {
+        var currentAdmission = admitted.copy(stage = AntintwrkAuthStage.LOGIN, matrixUserId = null)
+        var initialized = false
+        val operations = mutableListOf<String>()
+        val encryption = FakeEncryptionService().apply {
+            initialization = {
+                initialized = true
+                Result.success(Unit)
+            }
+            recoveryStateStateFlow.value = RecoveryState.ENABLED
+            backupStateStateFlow.value = BackupState.ENABLED
+            givenWaitForBackupUploadSteadyStateFlow(flowOf(BackupUploadState.Done))
+        }
+        val recovery = AntintwrkAccountRecovery(encryption, actor, admission = { currentAdmission }, secretStore = { operation, csrf ->
+            assertThat(csrf).isEqualTo("renewed-csrf")
+            operations += operation
+            "synthetic-secret"
+        })
+
+        assertThat(runCatching { recovery.prepare() }.exceptionOrNull()).isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(initialized).isFalse()
+        assertThat(operations).isEmpty()
+        assertThat(encryption.recoveryStateStateFlow.value).isEqualTo(RecoveryState.ENABLED)
+
+        currentAdmission = admitted.copy(csrf = "renewed-csrf")
+        assertThat(recovery.prepare()).isTrue()
+        assertThat(operations).containsExactly("read", "read").inOrder()
+    }
+
+    @Test
     fun `escrow is durable before creation and crash retry uses same secret`() = runTest {
         var secret: String? = null
         var created = 0
